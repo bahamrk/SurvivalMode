@@ -1,0 +1,15 @@
+bin/
+obj/
+publish/
+artifacts/
+.vs/
+*.user
+*.csv
+*.log
+*.pfx
+*.snk
+*.key
+*.env
+.env
+recovery.json*
+session.lock
