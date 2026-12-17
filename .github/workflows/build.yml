@@ -1,0 +1,86 @@
+name: Windows preview
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the v0.2.0 preview if its tag is unused"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco upgrade nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS install failed" }
+          "$([Environment]::GetFolderPath('ProgramFilesX86'))\NSIS" >> $env:GITHUB_PATH
+      - name: Build, simulate power changes and package
+        run: python scripts/package.py
+      - name: Read the Windows power APIs without changing a plan
+        run: dotnet run -c Release --no-build --project src/SurvivalMode -- --probe
+      - name: Open both UI languages and check installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-CheckedApp([string]$Path, [string]$Arguments) {
+            $app = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru -Wait
+            if ($app.ExitCode -ne 0) { throw "$Path failed with $($app.ExitCode)" }
+          }
+          Invoke-CheckedApp '.\artifacts\portable\SurvivalMode.exe' '--smoke-test'
+          Invoke-CheckedApp '.\artifacts\SurvivalMode-Setup-x64.exe' '/S'
+          $dir = "$env:LOCALAPPDATA\Programs\SurvivalMode"
+          if ((Get-FileHash "$dir\SurvivalMode.exe").Hash -ne (Get-FileHash '.\artifacts\portable\SurvivalMode.exe').Hash) { throw 'Payload mismatch' }
+          Invoke-CheckedApp "$dir\SurvivalMode.exe" '--smoke-test'
+          Invoke-CheckedApp "$dir\Uninstall.exe" '/S'
+          if (Test-Path "$dir\SurvivalMode.exe") { throw 'Uninstall incomplete' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: survival-windows
+          if-no-files-found: error
+          path: |
+            artifacts/SurvivalMode-Setup-x64.exe
+            artifacts/SurvivalMode-Portable-x64.zip
+            artifacts/SHA256SUMS.txt
+  preview:
+    needs: windows
+    if: >-
+      github.repository == 'bahamrk/SurvivalMode' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish) ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release Survival Mode 0.2.0')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: survival-windows
+      - name: Create the first preview without replacing an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.2.0" >/dev/null 2>&1; then
+            echo 'Existing tag left untouched.'
+            exit 0
+          fi
+          gh release create v0.2.0 SurvivalMode-Setup-x64.exe SurvivalMode-Portable-x64.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Survival Mode 0.2.0 • Windows x64" \
+            --notes "صُنع بحب لأصحاب اللابتوبات ومحبي التنقّل. سيقاوم لابتوبك ليبقى على قيد الحياة. Start in monitor mode. Unsigned preview. Battery savings vary by hardware and workload. Hibernation is opt-in."
