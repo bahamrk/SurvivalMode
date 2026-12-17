@@ -1,5 +1,12 @@
 Unicode true
-Target amd64-unicode
+; Official Windows packages ship the standard Unicode launcher.
+; The payload is always win-x64. Prefer native 64-bit stubs where available.
+!if /FileExists "${NSISDIR}\Stubs\lzma_solid-amd64-unicode"
+  Target amd64-unicode
+!else
+  Target x86-unicode
+!endif
+!include "x64.nsh"
 !include "MUI2.nsh"
 !define VERSION "0.2.0"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SurvivalMode"
@@ -28,6 +35,19 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "2026 bahamrk"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "Survival Mode requires 64-bit Windows." /SD IDOK
+    SetErrorLevel 4
+    Abort
+  ${EndIf}
+  SetRegView 64
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+FunctionEnd
 
 !macro CheckClosed
   IfFileExists "$LOCALAPPDATA\SurvivalMode\session.lock" 0 clear
